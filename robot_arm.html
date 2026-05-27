@@ -146,7 +146,7 @@
   /* Live matrix-algebra panel ------------------------------------- */
   .math-panel {
     display: none;
-    margin-top: 14px;
+    margin: 0 0 14px 0;
     padding: 14px 18px;
     background: var(--panel);
     border: 1px solid var(--border);
@@ -194,6 +194,28 @@
     text-align: right; min-width: 56px;
     font-variant-numeric: tabular-nums;
   }
+  .labeled-matrix {
+    display: inline-flex; flex-direction: column;
+    align-items: center; gap: 3px;
+  }
+  .labeled-matrix .sym {
+    font-size: 11px; color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-style: italic;
+    white-space: nowrap;
+  }
+  .compose-row {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+  }
+  .compose-row .title {
+    font-weight: 600; font-size: 13px; margin-bottom: 8px;
+    color: var(--text);
+  }
+  .compose-row .title .lead {
+    color: var(--muted); font-weight: 400;
+  }
 </style>
 </head>
 <body>
@@ -201,7 +223,7 @@
 <div class="toolbar">
   <label><input type="checkbox" id="twoArmsToggle"> Two arms</label>
   <label><input type="checkbox" id="workspaceToggle" checked> Workspace</label>
-  <label><input type="checkbox" id="mathToggle"> 🧮 Show matrix algebra</label>
+  <label><input type="checkbox" id="mathToggle" checked> 🧮 Show matrix algebra</label>
   <label>Duration
     <input type="range" id="durationSlider" min="1" max="20" step="0.5" value="6">
     <span class="val" id="durationVal">6.0s</span>
@@ -221,6 +243,26 @@
   <button id="stopBtn"  class="danger" style="display:none">⏹  Stop</button>
   <button id="resetBtn">↺  Reset</button>
   <span class="anim-info" id="animInfo"></span>
+</div>
+
+<div class="math-panel visible" id="mathPanel">
+  <h4>Live matrix algebra <span id="mathArmHint" style="text-transform:none;letter-spacing:0;color:var(--muted)"></span></h4>
+  <div class="math-steps">
+    <div class="math-step">
+      <div class="title">Step 1 — rotate segment 1 &nbsp;<span style="color:var(--muted);font-weight:400">R(θ₁) · v₁ = p₁</span></div>
+      <div class="equation" id="step1Eq"></div>
+      <div class="comment" id="step1Comment"></div>
+    </div>
+    <div class="math-step">
+      <div class="title">Step 2 — rotate segment 2, then add to p₁ &nbsp;<span style="color:var(--muted);font-weight:400">p₂ = p₁ + R(θ₁+θ₂) · v₂</span></div>
+      <div class="equation" id="step2Eq"></div>
+      <div class="comment" id="step2Comment"></div>
+    </div>
+  </div>
+  <div class="compose-row">
+    <div class="title">Why segment 2 uses R(θ₁+θ₂) &nbsp;<span class="lead">rotation matrices compose: R(θ₁) · R(θ₂) = R(θ₁+θ₂)</span></div>
+    <div class="equation" id="composeEq"></div>
+  </div>
 </div>
 
 <div class="arms-wrap" id="armsWrap">
@@ -246,22 +288,6 @@
   </div>
 </div>
 
-<div class="math-panel" id="mathPanel">
-  <h4>Live matrix algebra <span id="mathArmHint" style="text-transform:none;letter-spacing:0;color:var(--muted)"></span></h4>
-  <div class="math-steps">
-    <div class="math-step">
-      <div class="title">Step 1 — rotate segment 1 &nbsp;<span style="color:var(--muted);font-weight:400">R(θ₁) · v₁ = p₁</span></div>
-      <div class="equation" id="step1Eq"></div>
-      <div class="comment" id="step1Comment"></div>
-    </div>
-    <div class="math-step">
-      <div class="title">Step 2 — rotate segment 2, then add to p₁ &nbsp;<span style="color:var(--muted);font-weight:400">p₂ = p₁ + R(θ₁+θ₂) · v₂</span></div>
-      <div class="equation" id="step2Eq"></div>
-      <div class="comment" id="step2Comment"></div>
-    </div>
-  </div>
-</div>
-
 <script>
 (function () {
   'use strict';
@@ -281,11 +307,13 @@
     R: Object.assign({}, DEFAULTS.R, { baseTheta1: DEFAULTS.R.theta1, baseTheta2: DEFAULTS.R.theta2 }),
     twoArms: false,
     showWorkspace: true,
-    showMath: false,
+    showMath: true,
     speed: 1.0,
     duration: 6.0,
     animation: null,
-    animStartTime: 0,
+    animPhase: 0,         // 0..1, accumulator that survives speed/duration changes
+    animLastWall: 0,      // wall-clock time of last frame (for dt computation)
+    animStartWall: 0,     // wall-clock time when the animation started (for ease-in)
     dragging: null,
   };
 
@@ -321,7 +349,16 @@
     return { theta1: t1 * 180/Math.PI, theta2: t2 * 180/Math.PI };
   }
 
-  function anglesForFrame(animId, t, L1, L2, b1, b2) {
+  function shortestAngleDelta(a, b) {
+    // Return the signed difference (a - b) wrapped to (-180, 180] so we
+    // interpolate by the short way around.
+    let d = a - b;
+    while (d >  180) d -= 360;
+    while (d < -180) d += 360;
+    return d;
+  }
+
+  function anglesForFrame(animId, t, absElapsed, L1, L2, b1, b2) {
     if (animId === 'wave')   return { theta1: b1, theta2: b2 + 55 * Math.sin(2*Math.PI * 2.5 * t) };
     if (animId === 'hello')  return {
       theta1: b1 + 18 * Math.sin(2*Math.PI * t),
@@ -333,7 +370,19 @@
       const r  = Math.min((maxR - minR) * 0.5 * 0.85, maxR * 0.3);
       const tx = cx + r * Math.cos(2*Math.PI * t);
       const ty =      r * Math.sin(2*Math.PI * t);
-      return ik(tx, ty, L1, L2);
+      const sol = ik(tx, ty, L1, L2);
+
+      // Ease in from the current pose for the first 0.5 s so the arm
+      // doesn't snap when Circle is clicked.
+      const BLEND_S = 0.5;
+      if (absElapsed < BLEND_S) {
+        const k = absElapsed / BLEND_S;
+        const e = k * k * (3 - 2 * k);                       // smoothstep
+        const d1 = shortestAngleDelta(sol.theta1, b1);
+        const d2 = shortestAngleDelta(sol.theta2, b2);
+        return { theta1: b1 + d1 * e, theta2: b2 + d2 * e };
+      }
+      return sol;
     }
     if (animId === 'sweep')  return {
       theta1: b1 + 60 * Math.sin(2*Math.PI * t),
@@ -518,52 +567,95 @@
     );
   }
 
+  function labeled(label, cells, cols) {
+    return `<div class="labeled-matrix">` +
+             `<span class="sym">${label}</span>` +
+             matrixHTML(cells, cols) +
+           `</div>`;
+  }
+
   function renderMathFor(arm) {
-    const step1Eq = document.getElementById('step1Eq');
-    const step2Eq = document.getElementById('step2Eq');
+    const step1Eq      = document.getElementById('step1Eq');
+    const step2Eq      = document.getElementById('step2Eq');
+    const composeEq    = document.getElementById('composeEq');
     const step1Comment = document.getElementById('step1Comment');
     const step2Comment = document.getElementById('step2Comment');
 
     const t1Rad  = arm.theta1 * Math.PI / 180;
+    const t2Rad  = arm.theta2 * Math.PI / 180;
     const t12Rad = (arm.theta1 + arm.theta2) * Math.PI / 180;
-    const c1 = Math.cos(t1Rad),  s1 = Math.sin(t1Rad);
-    const c2 = Math.cos(t12Rad), s2 = Math.sin(t12Rad);
+    const c1  = Math.cos(t1Rad),  s1  = Math.sin(t1Rad);
+    const c2  = Math.cos(t2Rad),  s2  = Math.sin(t2Rad);   // R(θ₂) entries
+    const c12 = Math.cos(t12Rad), s12 = Math.sin(t12Rad);  // R(θ₁+θ₂) entries
 
     const pose = fk(arm);
-    const Rv2x = c2 * arm.L2;     // (R(θ1+θ2) · v2).x
-    const Rv2y = s2 * arm.L2;     // (R(θ1+θ2) · v2).y
+    const Rv2x = c12 * arm.L2;
+    const Rv2y = s12 * arm.L2;
 
     // Step 1:  R(θ₁) · v₁ = p₁
     step1Eq.innerHTML =
-      matrixHTML([fmt(c1), fmt(-s1), fmt(s1), fmt(c1)], 2) +
+      labeled('R(θ₁)',       [fmt(c1), fmt(-s1), fmt(s1), fmt(c1)], 2) +
       `<span class="op">·</span>` +
-      matrixHTML([fmt(arm.L1, 2), fmt(0, 2)], 1) +
+      labeled('v₁ = [L₁; 0]', [fmt(arm.L1, 2), fmt(0, 2)],          1) +
       `<span class="op">=</span>` +
-      matrixHTML([fmt(pose.elbow.x), fmt(pose.elbow.y)], 1);
+      labeled('p₁',          [fmt(pose.elbow.x), fmt(pose.elbow.y)], 1);
     step1Comment.textContent =
       `θ₁ = ${arm.theta1.toFixed(1)}°  →  p₁ = (${pose.elbow.x.toFixed(3)}, ${pose.elbow.y.toFixed(3)})`;
 
     // Step 2:  p₂ = p₁ + R(θ₁+θ₂) · v₂
     step2Eq.innerHTML =
-      matrixHTML([fmt(pose.elbow.x), fmt(pose.elbow.y)], 1) +
+      labeled('p₁',          [fmt(pose.elbow.x), fmt(pose.elbow.y)], 1) +
       `<span class="op">+</span>` +
-      matrixHTML([fmt(c2), fmt(-s2), fmt(s2), fmt(c2)], 2) +
+      labeled('R(θ₁+θ₂)',    [fmt(c12), fmt(-s12), fmt(s12), fmt(c12)], 2) +
       `<span class="op">·</span>` +
-      matrixHTML([fmt(arm.L2, 2), fmt(0, 2)], 1) +
+      labeled('v₂ = [L₂; 0]', [fmt(arm.L2, 2), fmt(0, 2)],          1) +
       `<span class="op">=</span>` +
-      matrixHTML([fmt(pose.hand.x), fmt(pose.hand.y)], 1);
+      labeled('p₂',          [fmt(pose.hand.x), fmt(pose.hand.y)], 1);
     step2Comment.textContent =
       `θ₁ + θ₂ = ${(arm.theta1 + arm.theta2).toFixed(1)}°  →  ` +
       `R·v₂ = (${Rv2x.toFixed(3)}, ${Rv2y.toFixed(3)})  →  ` +
       `p₂ = (${pose.hand.x.toFixed(3)}, ${pose.hand.y.toFixed(3)})`;
+
+    // Composition identity:  R(θ₁) · R(θ₂) = R(θ₁+θ₂)
+    if (composeEq) {
+      composeEq.innerHTML =
+        labeled('R(θ₁)',     [fmt(c1),  fmt(-s1),  fmt(s1),  fmt(c1) ], 2) +
+        `<span class="op">·</span>` +
+        labeled('R(θ₂)',     [fmt(c2),  fmt(-s2),  fmt(s2),  fmt(c2) ], 2) +
+        `<span class="op">=</span>` +
+        labeled('R(θ₁+θ₂)',  [fmt(c12), fmt(-s12), fmt(s12), fmt(c12)], 2);
+    }
+  }
+
+  // Throttle math repaints so the numbers stay readable during animations
+  // (which fire renderAll at 60 fps). Trailing edge schedules the very last
+  // call so post-drag values still settle to the correct display.
+  const MATH_MIN_INTERVAL = 100;   // ms — ~10 Hz
+  let mathLastRender = 0;
+  let mathPending = null;
+
+  function _renderMathInner() {
+    if (!state.showMath) return;
+    renderMathFor(state.L);
+    const hint = document.getElementById('mathArmHint');
+    if (hint) hint.textContent = state.twoArms ? '— showing Arm A' : '';
   }
 
   function renderMath() {
     if (!state.showMath) return;
-    // In two-arm mode we still show one panel — Arm A is the canonical one.
-    renderMathFor(state.L);
-    const hint = document.getElementById('mathArmHint');
-    if (hint) hint.textContent = state.twoArms ? '— showing Arm A' : '';
+    const now = performance.now();
+    const since = now - mathLastRender;
+    if (since >= MATH_MIN_INTERVAL) {
+      if (mathPending) { clearTimeout(mathPending); mathPending = null; }
+      _renderMathInner();
+      mathLastRender = now;
+    } else if (!mathPending) {
+      mathPending = setTimeout(() => {
+        mathPending = null;
+        _renderMathInner();
+        mathLastRender = performance.now();
+      }, MATH_MIN_INTERVAL - since);
+    }
   }
 
   // ---------------- Mouse / touch handling ----------------
@@ -661,7 +753,10 @@
       state[side].baseTheta2 = state[side].theta2;
     }
     state.animation = animId;
-    state.animStartTime = performance.now();
+    const now = performance.now();
+    state.animPhase     = 0;
+    state.animLastWall  = now;
+    state.animStartWall = now;
     document.getElementById('stopBtn').style.display = 'inline-block';
     const lbl = document.querySelector(`button[data-anim="${animId}"]`);
     document.getElementById('animInfo').textContent =
@@ -670,6 +765,9 @@
 
   function stopAnimation() {
     state.animation = null;
+    state.animPhase = 0;
+    state.animLastWall = 0;
+    state.animStartWall = 0;
     document.getElementById('stopBtn').style.display = 'none';
     document.getElementById('animInfo').textContent = '';
   }
@@ -679,18 +777,46 @@
       { baseTheta1: DEFAULTS.L.theta1, baseTheta2: DEFAULTS.L.theta2 });
     state.R = Object.assign({}, DEFAULTS.R,
       { baseTheta1: DEFAULTS.R.theta1, baseTheta2: DEFAULTS.R.theta2 });
+    state.duration      = 6.0;
+    state.speed         = 1.0;
+    state.showWorkspace = true;
     stopAnimation();
+
+    // Push reset state back into the DOM controls so the sliders /
+    // checkbox visually match.
+    const dur = document.getElementById('durationSlider');
+    const spd = document.getElementById('speedSlider');
+    const ws  = document.getElementById('workspaceToggle');
+    if (dur) dur.value = '6';
+    if (spd) spd.value = '1';
+    if (ws)  ws.checked = true;
+    const durVal = document.getElementById('durationVal');
+    const spdVal = document.getElementById('speedVal');
+    if (durVal) durVal.textContent = '6.0s';
+    if (spdVal) spdVal.textContent = '1.00x';
+
     renderAll();
   }
 
   // ---------------- Main loop ----------------
+  // Advances `animPhase` incrementally (phase += dt · speed / duration) so
+  // dragging the Speed or Duration slider mid-animation changes the *rate*
+  // of progression rather than teleporting the phase. `absElapsed` is real
+  // wall-clock time since start, used for the Circle ease-in.
   function loop(now) {
     if (state.animation) {
-      const elapsed = (now - state.animStartTime) / 1000 * state.speed;
-      const t = (elapsed / state.duration) % 1;
+      const dt = (now - state.animLastWall) / 1000;
+      state.animLastWall = now;
+      state.animPhase = (state.animPhase + dt * state.speed / state.duration) % 1;
+      if (state.animPhase < 0) state.animPhase += 1;
+
+      const t = state.animPhase;
+      const absElapsed = (now - state.animStartWall) / 1000;
+
       for (const side of ['L', 'R']) {
         const arm = state[side];
-        const a = anglesForFrame(state.animation, t, arm.L1, arm.L2,
+        const a = anglesForFrame(state.animation, t, absElapsed,
+                                 arm.L1, arm.L2,
                                  arm.baseTheta1, arm.baseTheta2);
         arm.theta1 = a.theta1;
         arm.theta2 = a.theta2;
