@@ -204,18 +204,6 @@
     font-style: italic;
     white-space: nowrap;
   }
-  .compose-row {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px dashed var(--border);
-  }
-  .compose-row .title {
-    font-weight: 600; font-size: 13px; margin-bottom: 8px;
-    color: var(--text);
-  }
-  .compose-row .title .lead {
-    color: var(--muted); font-weight: 400;
-  }
 </style>
 </head>
 <body>
@@ -258,10 +246,6 @@
       <div class="equation" id="step2Eq"></div>
       <div class="comment" id="step2Comment"></div>
     </div>
-  </div>
-  <div class="compose-row">
-    <div class="title">Why segment 2 uses R(θ₁+θ₂) &nbsp;<span class="lead">rotation matrices compose: R(θ₁) · R(θ₂) = R(θ₁+θ₂)</span></div>
-    <div class="equation" id="composeEq"></div>
   </div>
 </div>
 
@@ -577,15 +561,12 @@
   function renderMathFor(arm) {
     const step1Eq      = document.getElementById('step1Eq');
     const step2Eq      = document.getElementById('step2Eq');
-    const composeEq    = document.getElementById('composeEq');
     const step1Comment = document.getElementById('step1Comment');
     const step2Comment = document.getElementById('step2Comment');
 
     const t1Rad  = arm.theta1 * Math.PI / 180;
-    const t2Rad  = arm.theta2 * Math.PI / 180;
     const t12Rad = (arm.theta1 + arm.theta2) * Math.PI / 180;
     const c1  = Math.cos(t1Rad),  s1  = Math.sin(t1Rad);
-    const c2  = Math.cos(t2Rad),  s2  = Math.sin(t2Rad);   // R(θ₂) entries
     const c12 = Math.cos(t12Rad), s12 = Math.sin(t12Rad);  // R(θ₁+θ₂) entries
 
     const pose = fk(arm);
@@ -615,16 +596,6 @@
       `θ₁ + θ₂ = ${(arm.theta1 + arm.theta2).toFixed(1)}°  →  ` +
       `R·v₂ = (${Rv2x.toFixed(3)}, ${Rv2y.toFixed(3)})  →  ` +
       `p₂ = (${pose.hand.x.toFixed(3)}, ${pose.hand.y.toFixed(3)})`;
-
-    // Composition identity:  R(θ₁) · R(θ₂) = R(θ₁+θ₂)
-    if (composeEq) {
-      composeEq.innerHTML =
-        labeled('R(θ₁)',     [fmt(c1),  fmt(-s1),  fmt(s1),  fmt(c1) ], 2) +
-        `<span class="op">·</span>` +
-        labeled('R(θ₂)',     [fmt(c2),  fmt(-s2),  fmt(s2),  fmt(c2) ], 2) +
-        `<span class="op">=</span>` +
-        labeled('R(θ₁+θ₂)',  [fmt(c12), fmt(-s12), fmt(s12), fmt(c12)], 2);
-    }
   }
 
   // Throttle math repaints so the numbers stay readable during animations
