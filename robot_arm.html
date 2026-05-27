@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Robot Arm Demo</title>
+<style>
+  :root {
+    --primary: #1f77b4;
+    --secondary: #2ca02c;
+    --danger:  #d62728;
+    --bg:      #ffffff;
+    --panel:   #fafafa;
+    --border:  #d8d8d8;
+    --text:    #222;
+    --muted:   #777;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+  }
+  body { padding: 12px 16px 24px; }
+
+  .toolbar {
+    display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+    padding: 8px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 10px;
+  }
+  .toolbar label {
+    font-size: 13px; color: var(--text);
+    display: inline-flex; align-items: center; gap: 6px;
+    white-space: nowrap;
+  }
+  .toolbar input[type=range] { width: 130px; vertical-align: middle; }
+  .toolbar input[type=checkbox] { transform: scale(1.15); margin: 0 2px 0 0; }
+  .toolbar .val { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); min-width: 50px; text-align: right; }
+
+  .anim-row {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 14px;
+  }
+  button {
+    padding: 8px 14px;
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    font-family: inherit;
+    color: var(--text);
+    transition: transform 0.08s, background 0.12s, box-shadow 0.12s;
+    box-shadow: 0 1px 0 rgba(0,0,0,0.03);
+  }
+  button:hover { background: #f0f0f0; }
+  button:active { transform: scale(0.96); }
+  button.primary { background: var(--primary); color: white; border-color: var(--primary); }
+  button.primary:hover { background: #1665a0; }
+  button.danger  { background: var(--danger);  color: white; border-color: var(--danger); }
+  button.danger:hover  { background: #b71c1c; }
+
+  .anim-info { color: var(--muted); font-size: 13px; padding-left: 4px; flex: 1; }
+
+  .arms-wrap { display: flex; gap: 16px; align-items: flex-start; }
+  .arm-panel { flex: 1; min-width: 0; }
+  .arm-panel h3 {
+    margin: 0 0 6px 0; font-size: 13px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1px;
+    display: none;
+  }
+  .two-arms .arm-panel h3 { display: block; }
+
+  .arm-canvas-wrap {
+    position: relative;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .arm-svg {
+    display: block;
+    width: 100%;
+    height: 540px;
+    cursor: crosshair;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none;
+    background:
+      radial-gradient(circle at 50% 50%, #fbfbfd 0%, #f3f4f8 100%);
+  }
+  .arm-svg.dragging    { cursor: grabbing; }
+  .arm-svg.over-marker { cursor: grab; }
+
+  .live-overlay {
+    position: absolute; top: 10px; left: 10px;
+    background: rgba(255,255,255,0.94);
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    white-space: pre;
+    pointer-events: none;
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .legend {
+    position: absolute; bottom: 8px; right: 10px;
+    background: rgba(255,255,255,0.85);
+    border: 1px solid #d0d0d0;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .arm-status {
+    margin-top: 6px;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    color: #555;
+    padding: 6px 10px;
+    background: var(--panel);
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .cursor-tooltip {
+    position: absolute;
+    display: none;
+    pointer-events: none;
+    background: rgba(20,20,30,0.88);
+    color: white;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    white-space: nowrap;
+    z-index: 10;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+    transform: translate(14px, 14px);
+  }
+
+  /* Live matrix-algebra panel ------------------------------------- */
+  .math-panel {
+    display: none;
+    margin-top: 14px;
+    padding: 14px 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .math-panel.visible { display: block; }
+  .math-panel h4 {
+    margin: 0 0 10px 0;
+    font-size: 13px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .math-steps { display: flex; gap: 28px; flex-wrap: wrap; }
+  .math-step  { flex: 1 1 460px; min-width: 0; }
+  .math-step .title {
+    font-weight: 600; margin-bottom: 8px;
+    color: var(--text); font-size: 13px;
+  }
+  .math-step .comment {
+    color: var(--muted); font-size: 12px; margin-top: 6px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .equation { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .op { font-size: 18px; color: #555; padding: 0 2px; }
+  .matrix { display: inline-flex; align-items: stretch; }
+  .matrix .bracket {
+    width: 7px;
+    border-top: 2px solid #333;
+    border-bottom: 2px solid #333;
+  }
+  .matrix .bracket.l { border-left: 2px solid #333; }
+  .matrix .bracket.r { border-right: 2px solid #333; }
+  .matrix .cells {
+    display: grid;
+    gap: 3px 14px;
+    padding: 5px 9px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px;
+  }
+  .matrix .cells.m2x2 { grid-template-columns: repeat(2, 1fr); }
+  .matrix .cells.m2x1 { grid-template-columns: 1fr; }
+  .matrix .cells span {
+    text-align: right; min-width: 56px;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <label><input type="checkbox" id="twoArmsToggle"> Two arms</label>
+  <label><input type="checkbox" id="workspaceToggle" checked> Workspace</label>
+  <label><input type="checkbox" id="mathToggle"> 🧮 Show matrix algebra</label>
+  <label>Duration
+    <input type="range" id="durationSlider" min="1" max="20" step="0.5" value="6">
+    <span class="val" id="durationVal">6.0s</span>
+  </label>
+  <label>Speed
+    <input type="range" id="speedSlider" min="0.1" max="4" step="0.05" value="1">
+    <span class="val" id="speedVal">1.00x</span>
+  </label>
+</div>
+
+<div class="anim-row">
+  <button data-anim="wave">👋  Wave</button>
+  <button data-anim="hello">🤝  Hello</button>
+  <button data-anim="circle">⭕  Circle</button>
+  <button data-anim="sweep">🌊  Big sweep</button>
+  <button data-anim="manual" class="primary">▶  Run</button>
+  <button id="stopBtn"  class="danger" style="display:none">⏹  Stop</button>
+  <button id="resetBtn">↺  Reset</button>
+  <span class="anim-info" id="animInfo"></span>
+</div>
+
+<div class="arms-wrap" id="armsWrap">
+  <div class="arm-panel" id="panelA">
+    <h3>Arm A</h3>
+    <div class="arm-canvas-wrap">
+      <svg class="arm-svg" id="svgA"></svg>
+      <div class="live-overlay" id="overlayA"></div>
+      <div class="legend">drag the elbow or the hand · click empty area to move the hand</div>
+      <div class="cursor-tooltip" id="tooltipA"></div>
+    </div>
+    <div class="arm-status" id="statusA"></div>
+  </div>
+  <div class="arm-panel" id="panelB" style="display:none">
+    <h3>Arm B</h3>
+    <div class="arm-canvas-wrap">
+      <svg class="arm-svg" id="svgB"></svg>
+      <div class="live-overlay" id="overlayB"></div>
+      <div class="legend">drag the elbow or the hand · click empty area to move the hand</div>
+      <div class="cursor-tooltip" id="tooltipB"></div>
+    </div>
+    <div class="arm-status" id="statusB"></div>
+  </div>
+</div>
+
+<div class="math-panel" id="mathPanel">
+  <h4>Live matrix algebra <span id="mathArmHint" style="text-transform:none;letter-spacing:0;color:var(--muted)"></span></h4>
+  <div class="math-steps">
+    <div class="math-step">
+      <div class="title">Step 1 — rotate segment 1 &nbsp;<span style="color:var(--muted);font-weight:400">R(θ₁) · v₁ = p₁</span></div>
+      <div class="equation" id="step1Eq"></div>
+      <div class="comment" id="step1Comment"></div>
+    </div>
+    <div class="math-step">
+      <div class="title">Step 2 — rotate segment 2, then add to p₁ &nbsp;<span style="color:var(--muted);font-weight:400">p₂ = p₁ + R(θ₁+θ₂) · v₂</span></div>
+      <div class="equation" id="step2Eq"></div>
+      <div class="comment" id="step2Comment"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const SVG_NS  = 'http://www.w3.org/2000/svg';
+  const LEN_MIN = 0.2, LEN_MAX = 5.0;
+  const HIT_RADIUS = 0.4;   // plot units — how close the cursor must be to "grab" a marker
+
+  // ---------------- State ----------------
+  const DEFAULTS = {
+    L: { L1: 2.0, L2: 1.5, theta1:  45, theta2:  30 },
+    R: { L1: 2.0, L2: 1.5, theta1: -45, theta2: -30 },
+  };
+
+  const state = {
+    L: Object.assign({}, DEFAULTS.L, { baseTheta1: DEFAULTS.L.theta1, baseTheta2: DEFAULTS.L.theta2 }),
+    R: Object.assign({}, DEFAULTS.R, { baseTheta1: DEFAULTS.R.theta1, baseTheta2: DEFAULTS.R.theta2 }),
+    twoArms: false,
+    showWorkspace: true,
+    showMath: false,
+    speed: 1.0,
+    duration: 6.0,
+    animation: null,
+    animStartTime: 0,
+    dragging: null,
+  };
+
+  // ---------------- Math ----------------
+  function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+  function wrapDeg(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
+
+  function fk(arm) {
+    const t1  = arm.theta1 * Math.PI / 180;
+    const t12 = (arm.theta1 + arm.theta2) * Math.PI / 180;
+    const ex = arm.L1 * Math.cos(t1);
+    const ey = arm.L1 * Math.sin(t1);
+    const hx = ex + arm.L2 * Math.cos(t12);
+    const hy = ey + arm.L2 * Math.sin(t12);
+    return {
+      base:  { x: 0,  y: 0  },
+      elbow: { x: ex, y: ey },
+      hand:  { x: hx, y: hy },
+      reach: Math.hypot(hx, hy),
+    };
+  }
+
+  function ik(tx, ty, L1, L2) {
+    let r = Math.hypot(tx, ty);
+    const rMax = L1 + L2, rMin = Math.abs(L1 - L2);
+    const eps = 1e-6;
+    if      (r < eps)  { tx = rMin + eps; ty = 0; }
+    else if (r > rMax) { const s = (rMax - eps) / r; tx *= s; ty *= s; }
+    else if (r < rMin) { const s = (rMin + eps) / r; tx *= s; ty *= s; }
+    const D  = clamp((tx*tx + ty*ty - L1*L1 - L2*L2) / (2*L1*L2), -1, 1);
+    const t2 = Math.atan2(Math.sqrt(1 - D*D), D);
+    const t1 = Math.atan2(ty, tx) - Math.atan2(L2 * Math.sin(t2), L1 + L2 * Math.cos(t2));
+    return { theta1: t1 * 180/Math.PI, theta2: t2 * 180/Math.PI };
+  }
+
+  function anglesForFrame(animId, t, L1, L2, b1, b2) {
+    if (animId === 'wave')   return { theta1: b1, theta2: b2 + 55 * Math.sin(2*Math.PI * 2.5 * t) };
+    if (animId === 'hello')  return {
+      theta1: b1 + 18 * Math.sin(2*Math.PI * t),
+      theta2: b2 - 12 + 12 * Math.cos(2*Math.PI * t),
+    };
+    if (animId === 'circle') {
+      const maxR = L1 + L2, minR = Math.abs(L1 - L2);
+      const cx = (maxR + minR) * 0.5 * 0.95;
+      const r  = Math.min((maxR - minR) * 0.5 * 0.85, maxR * 0.3);
+      const tx = cx + r * Math.cos(2*Math.PI * t);
+      const ty =      r * Math.sin(2*Math.PI * t);
+      return ik(tx, ty, L1, L2);
+    }
+    if (animId === 'sweep')  return {
+      theta1: b1 + 60 * Math.sin(2*Math.PI * t),
+      theta2: b2 + 80 * Math.sin(4*Math.PI * t),
+    };
+    // 'manual' / fallback
+    return {
+      theta1: b1 + 35 * Math.sin(2*Math.PI * t),
+      theta2: b2 + 50 * Math.sin(4*Math.PI * t),
+    };
+  }
+
+  // ---------------- SVG drawing ----------------
+  function el(tag, attrs) {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function axisLimit() {
+    const a = state.L.L1 + state.L.L2;
+    const b = state.R.L1 + state.R.L2;
+    return Math.max(a, b) * 1.2 + 0.5;
+  }
+
+  function makeStar(cx, cy, r, fill, strokeW) {
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const angle = (i * Math.PI / 5) - Math.PI / 2;
+      const radius = (i % 2 === 0) ? r : r * 0.45;
+      pts.push((cx + radius * Math.cos(angle)).toFixed(4) + ',' +
+               (cy + radius * Math.sin(angle)).toFixed(4));
+    }
+    return el('polygon', {
+      points: pts.join(' '), fill: fill, stroke: 'white', 'stroke-width': strokeW || 0.04,
+    });
+  }
+
+  function drawArm(svg, arm, overlayEl, statusEl) {
+    const al = axisLimit();
+    svg.setAttribute('viewBox', `${-al} ${-al} ${2*al} ${2*al}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    // Plot-coordinate group: y-flip so positive y points up on screen
+    const root = el('g', { transform: 'scale(1, -1)' });
+    svg.appendChild(root);
+
+    // Grid + axes
+    for (let i = Math.ceil(-al); i <= Math.floor(al); i++) {
+      if (i === 0) continue;
+      root.appendChild(el('line', {
+        x1: i, y1: -al, x2: i, y2: al,
+        stroke: '#e8e8ee', 'stroke-width': 0.015,
+      }));
+      root.appendChild(el('line', {
+        x1: -al, y1: i, x2: al, y2: i,
+        stroke: '#e8e8ee', 'stroke-width': 0.015,
+      }));
+    }
+    root.appendChild(el('line', { x1: 0, y1: -al, x2: 0, y2: al, stroke: '#c5c5cf', 'stroke-width': 0.022 }));
+    root.appendChild(el('line', { x1: -al, y1: 0, x2: al, y2: 0, stroke: '#c5c5cf', 'stroke-width': 0.022 }));
+
+    // Integer tick labels on the x and y axes. We put these directly on the
+    // SVG (outside the y-flipped root group) so the text reads upright.
+    const labels = el('g', {
+      'font-family': 'ui-monospace, "SF Mono", Menlo, monospace',
+      'font-size': 0.24,
+      fill: '#7a7a85',
+    });
+    for (let i = Math.ceil(-al); i <= Math.floor(al); i++) {
+      if (i === 0) continue;
+      // x-axis: label below the axis
+      const xLabel = el('text', { x: i, y: 0.36, 'text-anchor': 'middle' });
+      xLabel.textContent = i;
+      labels.appendChild(xLabel);
+      // y-axis: label to the left of the axis (SVG y is -i because of the flip)
+      const yLabel = el('text', {
+        x: -0.14, y: -i + 0.08, 'text-anchor': 'end',
+      });
+      yLabel.textContent = i;
+      labels.appendChild(yLabel);
+    }
+    // Origin label "0"
+    const zero = el('text', {
+      x: -0.14, y: 0.36, 'text-anchor': 'end',
+      'font-family': 'ui-monospace, monospace', 'font-size': 0.24, fill: '#7a7a85',
+    });
+    zero.textContent = '0';
+    labels.appendChild(zero);
+    svg.appendChild(labels);
+
+    // Workspace annulus
+    if (state.showWorkspace) {
+      root.appendChild(el('circle', {
+        cx: 0, cy: 0, r: arm.L1 + arm.L2,
+        fill: 'none', stroke: 'rgba(120,120,120,0.45)', 'stroke-width': 0.02,
+        'stroke-dasharray': '0.08,0.08',
+      }));
+      const minR = Math.abs(arm.L1 - arm.L2);
+      if (minR > 1e-6) {
+        root.appendChild(el('circle', {
+          cx: 0, cy: 0, r: minR,
+          fill: 'none', stroke: 'rgba(120,120,120,0.35)', 'stroke-width': 0.02,
+          'stroke-dasharray': '0.06,0.06',
+        }));
+      }
+    }
+
+    const pose = fk(arm);
+
+    // Segment 1
+    root.appendChild(el('line', {
+      x1: 0, y1: 0, x2: pose.elbow.x, y2: pose.elbow.y,
+      stroke: '#1f77b4', 'stroke-width': 0.13, 'stroke-linecap': 'round',
+    }));
+    // Segment 2
+    root.appendChild(el('line', {
+      x1: pose.elbow.x, y1: pose.elbow.y, x2: pose.hand.x, y2: pose.hand.y,
+      stroke: '#2ca02c', 'stroke-width': 0.13, 'stroke-linecap': 'round',
+    }));
+
+    // Base (square)
+    root.appendChild(el('rect', {
+      x: -0.11, y: -0.11, width: 0.22, height: 0.22, fill: '#222',
+    }));
+
+    // Elbow marker
+    const elbowOuter = el('circle', {
+      cx: pose.elbow.x, cy: pose.elbow.y, r: 0.32,
+      fill: 'rgba(31,119,180,0.15)', stroke: 'none',
+    });
+    const elbowDot = el('circle', {
+      cx: pose.elbow.x, cy: pose.elbow.y, r: 0.20,
+      fill: '#1f77b4', stroke: 'white', 'stroke-width': 0.045,
+    });
+    root.appendChild(elbowOuter);
+    root.appendChild(elbowDot);
+
+    // Hand marker (star)
+    const handHalo = el('circle', {
+      cx: pose.hand.x, cy: pose.hand.y, r: 0.35,
+      fill: 'rgba(214,39,40,0.12)', stroke: 'none',
+    });
+    root.appendChild(handHalo);
+    root.appendChild(makeStar(pose.hand.x, pose.hand.y, 0.26, '#d62728', 0.045));
+
+    // Overlay text
+    if (overlayEl) {
+      overlayEl.textContent =
+        `Elbow: (${pose.elbow.x.toFixed(2)}, ${pose.elbow.y.toFixed(2)})\n` +
+        `Hand:  (${pose.hand.x.toFixed(2)}, ${pose.hand.y.toFixed(2)})\n` +
+        `Reach: ${pose.reach.toFixed(2)}  /  max ${(arm.L1 + arm.L2).toFixed(2)}\n` +
+        `θ₁ = ${arm.theta1.toFixed(1).padStart(6)}°    θ₂ = ${arm.theta2.toFixed(1).padStart(6)}°`;
+    }
+    if (statusEl) {
+      statusEl.textContent =
+        `L1=${arm.L1.toFixed(2)}, L2=${arm.L2.toFixed(2)}, ` +
+        `θ1=${arm.theta1.toFixed(1)}°, θ2=${arm.theta2.toFixed(1)}°`;
+    }
+  }
+
+  // ---------------- Live matrix algebra panel ----------------
+  function fmt(x, digits) {
+    digits = digits == null ? 3 : digits;
+    // Treat -0.000 as +0.000 for display.
+    if (Math.abs(x) < Math.pow(10, -digits) / 2) x = 0;
+    return x.toFixed(digits);
+  }
+
+  function matrixHTML(cells, cols) {
+    // cells: flat array of strings (already formatted), row-major.
+    // cols:  number of columns (1 for a column vector, 2 for a 2x2).
+    const inner = cells.map(c => `<span>${c}</span>`).join('');
+    return (
+      `<div class="matrix">` +
+        `<div class="bracket l"></div>` +
+        `<div class="cells m2x${cols}">${inner}</div>` +
+        `<div class="bracket r"></div>` +
+      `</div>`
+    );
+  }
+
+  function renderMathFor(arm) {
+    const step1Eq = document.getElementById('step1Eq');
+    const step2Eq = document.getElementById('step2Eq');
+    const step1Comment = document.getElementById('step1Comment');
+    const step2Comment = document.getElementById('step2Comment');
+
+    const t1Rad  = arm.theta1 * Math.PI / 180;
+    const t12Rad = (arm.theta1 + arm.theta2) * Math.PI / 180;
+    const c1 = Math.cos(t1Rad),  s1 = Math.sin(t1Rad);
+    const c2 = Math.cos(t12Rad), s2 = Math.sin(t12Rad);
+
+    const pose = fk(arm);
+    const Rv2x = c2 * arm.L2;     // (R(θ1+θ2) · v2).x
+    const Rv2y = s2 * arm.L2;     // (R(θ1+θ2) · v2).y
+
+    // Step 1:  R(θ₁) · v₁ = p₁
+    step1Eq.innerHTML =
+      matrixHTML([fmt(c1), fmt(-s1), fmt(s1), fmt(c1)], 2) +
+      `<span class="op">·</span>` +
+      matrixHTML([fmt(arm.L1, 2), fmt(0, 2)], 1) +
+      `<span class="op">=</span>` +
+      matrixHTML([fmt(pose.elbow.x), fmt(pose.elbow.y)], 1);
+    step1Comment.textContent =
+      `θ₁ = ${arm.theta1.toFixed(1)}°  →  p₁ = (${pose.elbow.x.toFixed(3)}, ${pose.elbow.y.toFixed(3)})`;
+
+    // Step 2:  p₂ = p₁ + R(θ₁+θ₂) · v₂
+    step2Eq.innerHTML =
+      matrixHTML([fmt(pose.elbow.x), fmt(pose.elbow.y)], 1) +
+      `<span class="op">+</span>` +
+      matrixHTML([fmt(c2), fmt(-s2), fmt(s2), fmt(c2)], 2) +
+      `<span class="op">·</span>` +
+      matrixHTML([fmt(arm.L2, 2), fmt(0, 2)], 1) +
+      `<span class="op">=</span>` +
+      matrixHTML([fmt(pose.hand.x), fmt(pose.hand.y)], 1);
+    step2Comment.textContent =
+      `θ₁ + θ₂ = ${(arm.theta1 + arm.theta2).toFixed(1)}°  →  ` +
+      `R·v₂ = (${Rv2x.toFixed(3)}, ${Rv2y.toFixed(3)})  →  ` +
+      `p₂ = (${pose.hand.x.toFixed(3)}, ${pose.hand.y.toFixed(3)})`;
+  }
+
+  function renderMath() {
+    if (!state.showMath) return;
+    // In two-arm mode we still show one panel — Arm A is the canonical one.
+    renderMathFor(state.L);
+    const hint = document.getElementById('mathArmHint');
+    if (hint) hint.textContent = state.twoArms ? '— showing Arm A' : '';
+  }
+
+  // ---------------- Mouse / touch handling ----------------
+  function svgToPlot(svg, clientX, clientY) {
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const local = pt.matrixTransform(ctm.inverse());
+    return { x: local.x, y: -local.y };   // undo the y-flip
+  }
+
+  function whatsUnderCursor(arm, px, py) {
+    const pose = fk(arm);
+    const dHand  = Math.hypot(pose.hand.x  - px, pose.hand.y  - py);
+    const dElbow = Math.hypot(pose.elbow.x - px, pose.elbow.y - py);
+    if (dHand  < HIT_RADIUS && dHand <= dElbow) return 'hand';
+    if (dElbow < HIT_RADIUS)                    return 'elbow';
+    return null;
+  }
+
+  function startDrag(side, svg, clientX, clientY, preventFn) {
+    const pt = svgToPlot(svg, clientX, clientY);
+    if (!pt) return;
+    if (state.animation) stopAnimation();
+    const hit = whatsUnderCursor(state[side], pt.x, pt.y);
+    state.dragging = { side, target: hit || 'hand', svg };
+    svg.classList.add('dragging');
+    applyDrag(pt.x, pt.y);
+    if (preventFn) preventFn();
+  }
+
+  function applyDrag(px, py) {
+    if (!state.dragging) return;
+    const { side, target } = state.dragging;
+    const arm = state[side];
+    if (target === 'elbow') {
+      const r = Math.hypot(px, py);
+      if (r < 1e-6) return;
+      arm.L1 = clamp(r, LEN_MIN, LEN_MAX);
+      arm.theta1 = wrapDeg(Math.atan2(py, px) * 180/Math.PI);
+    } else {  // 'hand'
+      const t1Rad = arm.theta1 * Math.PI/180;
+      const ex = arm.L1 * Math.cos(t1Rad);
+      const ey = arm.L1 * Math.sin(t1Rad);
+      const vx = px - ex, vy = py - ey;
+      const newL2 = Math.hypot(vx, vy);
+      if (newL2 < 1e-6) return;
+      arm.L2 = clamp(newL2, LEN_MIN, LEN_MAX);
+      arm.theta2 = wrapDeg(Math.atan2(vy, vx) * 180/Math.PI - arm.theta1);
+    }
+    renderAll();
+  }
+
+  function endDrag() {
+    if (state.dragging) {
+      state.dragging.svg.classList.remove('dragging');
+      state.dragging = null;
+    }
+  }
+
+  function onHover(side, svg, e) {
+    if (state.dragging) return;
+    const pt = svgToPlot(svg, e.clientX, e.clientY);
+    if (!pt) { svg.classList.remove('over-marker'); return; }
+    const what = whatsUnderCursor(state[side], pt.x, pt.y);
+    if (what) svg.classList.add('over-marker');
+    else      svg.classList.remove('over-marker');
+  }
+
+  // Internal side names are 'L' / 'R' but the DOM IDs use 'A' / 'B'.
+  const SIDE_TO_LETTER = { L: 'A', R: 'B' };
+
+  function showTooltip(side, svg, clientX, clientY) {
+    const tooltip = document.getElementById('tooltip' + SIDE_TO_LETTER[side]);
+    if (!tooltip) return;
+    const pt = svgToPlot(svg, clientX, clientY);
+    if (!pt) { tooltip.style.display = 'none'; return; }
+    const rect = svg.parentElement.getBoundingClientRect();
+    tooltip.style.left = (clientX - rect.left) + 'px';
+    tooltip.style.top  = (clientY - rect.top)  + 'px';
+    tooltip.style.display = 'block';
+    tooltip.textContent = '(' + pt.x.toFixed(2) + ', ' + pt.y.toFixed(2) + ')';
+  }
+
+  function hideTooltip(side) {
+    const tooltip = document.getElementById('tooltip' + SIDE_TO_LETTER[side]);
+    if (tooltip) tooltip.style.display = 'none';
+  }
+
+  // ---------------- Animation ----------------
+  function startAnimation(animId) {
+    for (const side of ['L', 'R']) {
+      state[side].baseTheta1 = state[side].theta1;
+      state[side].baseTheta2 = state[side].theta2;
+    }
+    state.animation = animId;
+    state.animStartTime = performance.now();
+    document.getElementById('stopBtn').style.display = 'inline-block';
+    const lbl = document.querySelector(`button[data-anim="${animId}"]`);
+    document.getElementById('animInfo').textContent =
+      `Playing  ${lbl ? lbl.textContent.trim() : animId}`;
+  }
+
+  function stopAnimation() {
+    state.animation = null;
+    document.getElementById('stopBtn').style.display = 'none';
+    document.getElementById('animInfo').textContent = '';
+  }
+
+  function resetAll() {
+    state.L = Object.assign({}, DEFAULTS.L,
+      { baseTheta1: DEFAULTS.L.theta1, baseTheta2: DEFAULTS.L.theta2 });
+    state.R = Object.assign({}, DEFAULTS.R,
+      { baseTheta1: DEFAULTS.R.theta1, baseTheta2: DEFAULTS.R.theta2 });
+    stopAnimation();
+    renderAll();
+  }
+
+  // ---------------- Main loop ----------------
+  function loop(now) {
+    if (state.animation) {
+      const elapsed = (now - state.animStartTime) / 1000 * state.speed;
+      const t = (elapsed / state.duration) % 1;
+      for (const side of ['L', 'R']) {
+        const arm = state[side];
+        const a = anglesForFrame(state.animation, t, arm.L1, arm.L2,
+                                 arm.baseTheta1, arm.baseTheta2);
+        arm.theta1 = a.theta1;
+        arm.theta2 = a.theta2;
+      }
+      renderAll();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  // ---------------- Wiring ----------------
+  let svgA, svgB, overlayA, overlayB, statusA, statusB;
+
+  function renderAll() {
+    drawArm(svgA, state.L, overlayA, statusA);
+    if (state.twoArms) drawArm(svgB, state.R, overlayB, statusB);
+    if (state.showMath) renderMath();
+  }
+
+  function bindArmHandlers(side, svg) {
+    svg.addEventListener('mousedown', (e) => {
+      startDrag(side, svg, e.clientX, e.clientY, () => e.preventDefault());
+    });
+    svg.addEventListener('mousemove', (e) => {
+      onHover(side, svg, e);
+      showTooltip(side, svg, e.clientX, e.clientY);
+    });
+    svg.addEventListener('mouseleave', () => {
+      svg.classList.remove('over-marker');
+      hideTooltip(side);
+    });
+
+    svg.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      startDrag(side, svg, t.clientX, t.clientY, () => e.preventDefault());
+    }, { passive: false });
+  }
+
+  function init() {
+    svgA = document.getElementById('svgA');
+    svgB = document.getElementById('svgB');
+    overlayA = document.getElementById('overlayA');
+    overlayB = document.getElementById('overlayB');
+    statusA  = document.getElementById('statusA');
+    statusB  = document.getElementById('statusB');
+
+    bindArmHandlers('L', svgA);
+    bindArmHandlers('R', svgB);
+
+    window.addEventListener('mousemove', (e) => {
+      if (!state.dragging) return;
+      const pt = svgToPlot(state.dragging.svg, e.clientX, e.clientY);
+      if (pt) {
+        applyDrag(pt.x, pt.y);
+        showTooltip(state.dragging.side, state.dragging.svg, e.clientX, e.clientY);
+      }
+    });
+    window.addEventListener('mouseup', endDrag);
+
+    window.addEventListener('touchmove', (e) => {
+      if (!state.dragging) return;
+      const t = e.touches[0];
+      const pt = svgToPlot(state.dragging.svg, t.clientX, t.clientY);
+      if (pt) applyDrag(pt.x, pt.y);
+      e.preventDefault();
+    }, { passive: false });
+    window.addEventListener('touchend',    endDrag);
+    window.addEventListener('touchcancel', endDrag);
+
+    document.querySelectorAll('button[data-anim]').forEach((btn) => {
+      btn.addEventListener('click', () => startAnimation(btn.dataset.anim));
+    });
+    document.getElementById('stopBtn').addEventListener('click', stopAnimation);
+    document.getElementById('resetBtn').addEventListener('click', resetAll);
+
+    document.getElementById('twoArmsToggle').addEventListener('change', (e) => {
+      state.twoArms = e.target.checked;
+      document.getElementById('panelB').style.display = state.twoArms ? 'block' : 'none';
+      document.getElementById('armsWrap').classList.toggle('two-arms', state.twoArms);
+      renderAll();
+    });
+    document.getElementById('workspaceToggle').addEventListener('change', (e) => {
+      state.showWorkspace = e.target.checked;
+      renderAll();
+    });
+    document.getElementById('mathToggle').addEventListener('change', (e) => {
+      state.showMath = e.target.checked;
+      document.getElementById('mathPanel').classList.toggle('visible', state.showMath);
+      if (state.showMath) renderMath();
+    });
+    document.getElementById('durationSlider').addEventListener('input', (e) => {
+      state.duration = parseFloat(e.target.value);
+      document.getElementById('durationVal').textContent = state.duration.toFixed(1) + 's';
+    });
+    document.getElementById('speedSlider').addEventListener('input', (e) => {
+      state.speed = parseFloat(e.target.value);
+      document.getElementById('speedVal').textContent = state.speed.toFixed(2) + 'x';
+    });
+
+    renderAll();
+    requestAnimationFrame(loop);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+
+</body>
+</html>
